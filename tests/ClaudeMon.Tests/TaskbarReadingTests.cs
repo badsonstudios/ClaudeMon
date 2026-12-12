@@ -21,6 +21,18 @@ public class TaskbarReadingTests
     }
 
     [Fact]
+    public void WeeklyOnlyReading_HasNoFiveHourFigure()
+    {
+        // Plans with no 5-hour limit (Ultra) report only the weekly bucket. The reading must
+        // carry that as "no 5-hour data" rather than a 0% session, so the overlay shows the
+        // weekly figure instead of a fake 0 (or nothing at all, the original bug).
+        var reading = new TaskbarReading(null, null, SevenDayPct: 37.0, SevenDayFraction: 0.5);
+
+        Assert.Null(reading.FiveHourPct);
+        Assert.Equal(37.0, reading.SevenDayPct);
+    }
+
+    [Fact]
     public void DefaultTimeToLimit_IsNoEstimate()
     {
         // TimeToLimit is defaulted rather than nullable, so a reading that predates any

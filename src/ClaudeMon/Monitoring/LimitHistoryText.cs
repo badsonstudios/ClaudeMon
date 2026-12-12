@@ -33,14 +33,14 @@ internal static class LimitHistoryText
             ? "≈" + LocalCostText.FormatTokens((long)Math.Round(capacity))
             : "—";
 
-    /// <summary>"Max 20x", "Pro (changed)", or "—" when the plan was never set.</summary>
+    /// <summary>"Ultra", "Pro (changed)", or "—" when the plan was never set.</summary>
     internal static string PlanText(LimitWindowRecord record)
     {
         var plan = record.Plan switch
         {
             ClaudePlan.Pro => "Pro",
             ClaudePlan.Max5x => "Max 5x",
-            ClaudePlan.Max20x => "Max 20x",
+            ClaudePlan.Max20x => "Ultra",
             _ => "—",
         };
         return record.PlanChanged ? plan + " (changed)" : plan;

@@ -58,7 +58,7 @@ public class LimitHistoryTextTests
     [Fact]
     public void PlanText_NamesThePlanAndFlagsAMidWindowChange()
     {
-        Assert.Equal("Max 20x", LimitHistoryText.PlanText(Window()));
+        Assert.Equal("Ultra", LimitHistoryText.PlanText(Window()));
         Assert.Equal("Pro (changed)", LimitHistoryText.PlanText(Window(plan: ClaudePlan.Pro, planChanged: true)));
         Assert.Equal("—", LimitHistoryText.PlanText(Window(plan: null)));
     }

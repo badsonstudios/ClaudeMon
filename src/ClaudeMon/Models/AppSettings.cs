@@ -81,13 +81,28 @@ public enum UsageLineMode
 /// The selectable visual style of the taskbar usage readout. <see cref="Numbers"/> is the
 /// stacked label + percentage text (the original look); <see cref="Bar"/> draws a compact
 /// horizontal usage bar with hour/day dividers and a time-in-window tick (mirrors the flyout
-/// bars), pace-coloured so "am I ahead of the clock?" reads at a glance.
+/// bars), pace-coloured so "am I ahead of the clock?" reads at a glance. The two combined
+/// layouts draw both: <see cref="BarsAndNumbers"/> puts the bar(s) to the left of the full
+/// numbers readout, and <see cref="BarOverNumbers"/> puts them where the "Claude" label would be.
+/// Persisted by name, so new members go at the end without disturbing existing configs.
 /// </summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum TaskbarStyle
 {
     Numbers,
     Bar,
+    BarsAndNumbers,
+    BarOverNumbers,
+}
+
+/// <summary>Layout facts the overlay, Settings, and the cycle gesture all ask about a style.</summary>
+public static class TaskbarStyleExtensions
+{
+    /// <summary>Whether the layout draws usage bars.</summary>
+    public static bool HasBars(this TaskbarStyle style) => style != TaskbarStyle.Numbers;
+
+    /// <summary>Whether the layout draws the number row.</summary>
+    public static bool HasNumbers(this TaskbarStyle style) => style != TaskbarStyle.Bar;
 }
 
 /// <summary>
@@ -173,7 +188,7 @@ public record AppSettings
     public ServiceStatusLevel? ServiceIncidentLevel { get; init; }
 
     /// <summary>
-    /// The user's Claude plan (Pro / Max 5x / Max 20x), or null when they haven't said.
+    /// The user's Claude plan (Pro / Max 5x / Ultra — formerly Max 20x), or null when they haven't said.
     /// Stamped into the correlated limit log's window records as context (issue #184);
     /// null serializes as an absent key, so upgrades are no-ops.
     /// </summary>
@@ -308,6 +323,44 @@ public record TaskbarDisplaySettings
     public bool ShowWeeklyUsage { get; init; }
 
     /// <summary>
+    /// Show the tightest per-model weekly cap (e.g. Fable) in the readout, dot-separated after
+    /// the weekly figure. Numbers style only. Off by default; draws nothing on plans without one.
+    /// </summary>
+    [JsonPropertyName("showModelWeeklyUsage")]
+    public bool ShowModelWeeklyUsage { get; init; }
+
+    /// <summary>
+    /// Bar style only: draw each bar's percentage as a small number to its right. Off by
+    /// default so existing bar readouts keep their width.
+    /// </summary>
+    [JsonPropertyName("showBarPercentages")]
+    public bool ShowBarPercentages { get; init; }
+
+    /// <summary>
+    /// Draw the session (5-hour) bar in the layouts with bars. Null until first saved — then
+    /// <see cref="SessionBar"/> follows <see cref="ShowSessionUsage"/>, which is what picked the
+    /// bars before they had their own switches, so existing bar readouts don't change.
+    /// </summary>
+    [JsonPropertyName("showSessionBar")]
+    public bool? ShowSessionBar { get; init; }
+
+    /// <summary>Draw the weekly (7-day) bar; null follows <see cref="ShowWeeklyUsage"/> (see <see cref="ShowSessionBar"/>).</summary>
+    [JsonPropertyName("showWeeklyBar")]
+    public bool? ShowWeeklyBar { get; init; }
+
+    /// <summary>The effective session-bar switch.</summary>
+    [JsonIgnore]
+    public bool SessionBar => ShowSessionBar ?? ShowSessionUsage;
+
+    /// <summary>The effective weekly-bar switch.</summary>
+    [JsonIgnore]
+    public bool WeeklyBar => ShowWeeklyBar ?? ShowWeeklyUsage;
+
+    /// <summary>The bar switches as the overlay takes them.</summary>
+    [JsonIgnore]
+    public TaskbarBarOptions Bars => new(SessionBar, WeeklyBar, ShowBarPercentages);
+
+    /// <summary>
     /// Show a compact countdown to the 5-hour reset (<c>1h 23m</c>) in the readout. Numbers
     /// style only — the bar style already encodes time as its tick. Off by default.
     /// </summary>
@@ -400,13 +453,14 @@ public record TaskbarDisplaySettings
     /// </summary>
     [JsonIgnore]
     public TaskbarMetricSelection Metrics =>
-        new(ShowSessionUsage, ShowWeeklyUsage, ShowTimeToLimit, ShowTimeToReset);
+        new(ShowSessionUsage, ShowWeeklyUsage, ShowTimeToLimit, ShowTimeToReset, ShowModelWeeklyUsage);
 
     /// <summary>Copy with the display toggles replaced by <paramref name="metrics"/>.</summary>
     public TaskbarDisplaySettings WithMetrics(TaskbarMetricSelection metrics) => this with
     {
         ShowSessionUsage = metrics.Session,
         ShowWeeklyUsage = metrics.Weekly,
+        ShowModelWeeklyUsage = metrics.ModelWeekly,
         ShowTimeToLimit = metrics.TimeToLimit,
         ShowTimeToReset = metrics.TimeToReset,
     };

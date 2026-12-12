@@ -597,7 +597,7 @@ internal sealed class UsageBreakdownForm : Form
             {
                 ClaudePlan.Pro => "Pro",
                 ClaudePlan.Max5x => "Max 5x",
-                ClaudePlan.Max20x => "Max 20x",
+                ClaudePlan.Max20x => "Ultra",
                 _ => "plan?",
             }))
             .ToList();

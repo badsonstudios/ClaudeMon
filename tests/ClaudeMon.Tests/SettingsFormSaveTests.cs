@@ -47,6 +47,12 @@ public class SettingsFormSaveTests : IDisposable
         ShowTimeToLimit = true,
         ShowTimeToReset = true,
         ShowPercentSign = true,
+        ShowModelWeeklyUsage = true,
+        ShowBarPercentages = true,
+        // Deliberately unlike the number toggles above: the bars have their own switches now,
+        // and a save must keep them apart rather than re-deriving one from the other.
+        ShowSessionBar = true,
+        ShowWeeklyBar = false,
         LabelColor = TaskbarTextColor.DarkGray,
         NumberColor = TaskbarTextColor.MatchTaskbar,
         AllMonitors = true,

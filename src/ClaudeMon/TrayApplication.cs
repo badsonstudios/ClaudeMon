@@ -176,7 +176,8 @@ public sealed class TrayApplication : IDisposable
         _taskbarOverlay.SetColorMode(_configManager.Settings.ColorMode);
         _taskbarOverlay.SetDisplay(
             _configManager.Settings.TaskbarDisplay.Metrics,
-            _configManager.Settings.TaskbarDisplay.ShowPercentSign);
+            _configManager.Settings.TaskbarDisplay.ShowPercentSign,
+            _configManager.Settings.TaskbarDisplay.Bars);
         _taskbarOverlay.SetHorizontalOffsets(
             _configManager.Settings.TaskbarDisplay.PrimaryHorizontalOffset,
             _configManager.Settings.TaskbarDisplay.HorizontalOffset);
@@ -292,27 +293,36 @@ public sealed class TrayApplication : IDisposable
                 var fiveHour = e.Usage.FiveHour;
                 var sevenDay = e.Usage.SevenDay;
 
-                if (fiveHour is not null)
+                // Plans with no 5-hour limit (Ultra) report only the weekly bucket — the icon
+                // and readout fall back to it rather than staying stuck on the waiting marker.
+                var (headline, headlineWindow) = fiveHour is not null
+                    ? (fiveHour, UsageWindows.FiveHour)
+                    : (sevenDay, UsageWindows.SevenDay);
+
+                if (headline is not null)
                 {
                     // Colour the tray icon by the selected mode (pace-aware by default).
                     var iconColor = IconRenderer.GetUsageColor(
-                        fiveHour.UtilizationPct,
-                        fiveHour.ElapsedFraction(UsageWindows.FiveHour),
+                        headline.UtilizationPct,
+                        headline.ElapsedFraction(headlineWindow),
                         _configManager.Settings.ColorMode);
 
                     var oldIcon = _notifyIcon.Icon;
-                    _notifyIcon.Icon = IconRenderer.RenderUsageIcon(fiveHour.UtilizationPct, iconColor);
+                    _notifyIcon.Icon = IconRenderer.RenderUsageIcon(headline.UtilizationPct, iconColor);
                     oldIcon?.Dispose();
 
                     _taskbarOverlay.UpdateUsage(new TaskbarReading(
-                        fiveHour.UtilizationPct,
-                        fiveHour.ElapsedFraction(UsageWindows.FiveHour),
+                        fiveHour?.UtilizationPct,
+                        fiveHour?.ElapsedFraction(UsageWindows.FiveHour),
                         sevenDay?.UtilizationPct,
                         sevenDay?.ElapsedFraction(UsageWindows.SevenDay),
-                        fiveHour.ResetAt,
+                        // The headline window's reset: the 5-hour one, or the weekly one on
+                        // plans without a 5-hour limit, so the countdown never reads "—" there.
+                        headline.ResetAt,
                         // The optional time-to-limit element re-derives per poll — unlike the
                         // countdown, an estimate can't be run down by a clock between polls.
-                        EstimateTimeToLimit(fiveHour)));
+                        EstimateTimeToLimit(fiveHour),
+                        LimitDisplay.MostConstrainedScopedWeekly(e.Usage)?.Percent));
                 }
 
                 _effectUsage = e.Usage;
@@ -540,17 +550,37 @@ public sealed class TrayApplication : IDisposable
             return;
 
         var taskbar = _configManager.Settings.TaskbarDisplay;
-        var step = TaskbarMetricCycle.Step(taskbar.Metrics, taskbar.CycleHome, taskbar.Style);
         // Home is saved in the same write as the toggles it describes: a crash between the two
         // would leave a collapsed readout with no record of what to restore — exactly the loss
         // this ticket exists to prevent.
-        var updated = taskbar.WithMetrics(step.Metrics) with { CycleHome = step.Home };
+        TaskbarDisplaySettings updated;
+        string label;
+        if (taskbar.Style == TaskbarStyle.Bar)
+        {
+            // The plain Bars layout has no number row, so the gesture cycles which bars are drawn
+            // — the bar switches, expressed as a session/weekly selection for the shared ring.
+            var bars = new TaskbarMetricSelection(taskbar.SessionBar, taskbar.WeeklyBar, false, false);
+            var step = TaskbarMetricCycle.Step(bars, taskbar.CycleHome, taskbar.Style);
+            updated = taskbar with
+            {
+                ShowSessionBar = step.Metrics.Session,
+                ShowWeeklyBar = step.Metrics.Weekly,
+                CycleHome = step.Home,
+            };
+            label = step.Label;
+        }
+        else
+        {
+            var step = TaskbarMetricCycle.Step(taskbar.Metrics, taskbar.CycleHome, taskbar.Style);
+            updated = taskbar.WithMetrics(step.Metrics) with { CycleHome = step.Home };
+            label = step.Label;
+        }
 
         _configManager.Update(_configManager.Settings with { TaskbarDisplay = updated });
         // Hint first: it outranks the readout either way, so raising it before the new metric
         // lands makes the intermediate frame structurally impossible rather than merely unlikely.
-        _taskbarOverlay.ShowMetricHint(step.Label);
-        _taskbarOverlay.SetDisplay(updated.Metrics, updated.ShowPercentSign);
+        _taskbarOverlay.ShowMetricHint(label);
+        _taskbarOverlay.SetDisplay(updated.Metrics, updated.ShowPercentSign, updated.Bars);
     }
 
     private static string Truncate(string text, int maxLength) =>
@@ -974,7 +1004,7 @@ public sealed class TrayApplication : IDisposable
         {
             // Pass the live overlays so the taskbar appearance previews on the real taskbar as the
             // visual settings change; the form reverts to the saved values if the dialog is cancelled.
-            using var form = new SettingsForm(_configManager, _taskbarOverlay);
+            using var form = new SettingsForm(_configManager, _taskbarOverlay, _monitor.LastUsage);
             if (form.ShowDialog() == DialogResult.OK)
             {
                 _monitor.UpdateInterval(_configManager.Settings.PollInterval);
@@ -987,7 +1017,8 @@ public sealed class TrayApplication : IDisposable
                 _taskbarOverlay.SetColorMode(_configManager.Settings.ColorMode);
                 _taskbarOverlay.SetDisplay(
                     _configManager.Settings.TaskbarDisplay.Metrics,
-                    _configManager.Settings.TaskbarDisplay.ShowPercentSign);
+                    _configManager.Settings.TaskbarDisplay.ShowPercentSign,
+                    _configManager.Settings.TaskbarDisplay.Bars);
                 _taskbarOverlay.SetHorizontalOffsets(
                     _configManager.Settings.TaskbarDisplay.PrimaryHorizontalOffset,
                     _configManager.Settings.TaskbarDisplay.HorizontalOffset);

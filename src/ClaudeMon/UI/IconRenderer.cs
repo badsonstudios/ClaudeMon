@@ -222,7 +222,7 @@ public static class IconRenderer
 
     /// <summary>
     /// Compact countdown for the time-left-to-reset element: <c>1h 23m</c>, <c>45m</c> under an
-    /// hour, <c>idle</c> once the reset time is past (the window ended and no new one has
+    /// hour, <c>2d 3h</c> a day or more out, <c>idle</c> once the reset time is past (the window ended and no new one has
     /// started — see <see cref="Models.UsageBucket.IsExpired"/>), and the neutral <c>—</c> when
     /// the reset time is unknown (null). Minute-granular so the overlay repaints at most once
     /// a minute.
@@ -240,6 +240,11 @@ public static class IconRenderer
         // agrees with intuition ("59m 30s left" reads as 1h).
         var minutes = (int)Math.Ceiling(r.TotalMinutes);
         var (h, m) = (minutes / 60, minutes % 60);
+
+        // A day or more out (the weekly window, on plans with no 5-hour limit): days + hours.
+        if (h >= 24)
+            return $"{h / 24}d {h % 24}h";
+
         return h > 0 ? $"{h}h {m}m" : $"{m}m";
     }
 
@@ -277,9 +282,13 @@ public static class IconRenderer
     /// (see <see cref="JoinSegments"/> for the "a · b · c" composition), both horizontally
     /// centred and vertically centred as a block within <paramref name="bounds"/>.
     /// </summary>
+    /// <param name="topRow">
+    /// When non-null, drawn in place of the "Claude" label, inside the label row's rectangle
+    /// (full width) — the "bar over numbers" layout puts its usage bar(s) there.
+    /// </param>
     internal static void DrawTaskbarSegments(
         Graphics graphics, Rectangle bounds, Color labelColor,
-        TaskbarSegment[] numberSegments)
+        TaskbarSegment[] numberSegments, Action<Graphics, Rectangle>? topRow = null)
     {
         // Grayscale AA (not ClearType) so the glyph alpha is correct on a transparent
         // bitmap — ClearType needs a known opaque background and fringes otherwise.
@@ -303,8 +312,18 @@ public static class IconRenderer
         var totalHeight = labelMeasure.Height + numberHeight;
         var top = bounds.Y + Math.Max(0, (bounds.Height - totalHeight) / 2);
 
-        var labelX = bounds.X + (bounds.Width - labelMeasure.Width) / 2;
-        graphics.DrawString(TaskbarLabel, labelFont, labelBrush, labelX, top);
+        if (topRow is not null)
+        {
+            var state = graphics.Save();
+            topRow(graphics, new Rectangle(bounds.X, (int)Math.Round(top), bounds.Width, (int)Math.Ceiling(labelMeasure.Height)));
+            graphics.Restore(state);
+            graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+        }
+        else
+        {
+            var labelX = bounds.X + (bounds.Width - labelMeasure.Width) / 2;
+            graphics.DrawString(TaskbarLabel, labelFont, labelBrush, labelX, top);
+        }
 
         var numberX = bounds.X + (bounds.Width - numberWidth) / 2f;
         var numberY = top + labelMeasure.Height;
@@ -424,8 +443,32 @@ public static class IconRenderer
     /// vertically rather than widening with the value), so this depends only on height + width.
     /// Never below <see cref="MinTaskbarWidth"/>.
     /// </summary>
-    public static int MeasureTaskbarBarWidth(int height, TaskbarBarWidth width)
-        => Math.Max(MinTaskbarWidth, BarTrackWidth(height, width) + TaskbarWidthPadding);
+    public static int MeasureTaskbarBarWidth(
+        int height, TaskbarBarWidth width, bool percentages = false, bool percentSign = false)
+        => Math.Max(MinTaskbarWidth,
+            BarTrackWidth(height, width) + TaskbarWidthPadding
+            + (percentages ? BarLabelColumnWidth(height, percentSign) : 0));
+
+    // The small per-bar percentage labels: sized like the "Claude" label (they share the
+    // two-row vertical budget of the stacked bars), Consolas bold so digits line up.
+    private static float BarLabelFontSize(int height) => TaskbarFontSizes(height).Label;
+
+    // Gap between a bar's end and its label.
+    private static int BarLabelGap(int height) => Math.Max(2, (int)Math.Round(height * 0.08f));
+
+    /// <summary>
+    /// The width reserved to the right of the bars for their percentage labels — gap plus the
+    /// widest possible label ("100" / "100%"), so the readout doesn't jitter as values change.
+    /// </summary>
+    private static int BarLabelColumnWidth(int height, bool percentSign)
+    {
+        using var bitmap = new Bitmap(1, 1);
+        using var graphics = Graphics.FromImage(bitmap);
+        graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+        using var font = new Font(NumberFontFamily, BarLabelFontSize(height), FontStyle.Bold, GraphicsUnit.Point);
+        var widest = graphics.MeasureString(percentSign ? "100%" : "100", font, PointF.Empty, StringFormat.GenericTypographic).Width;
+        return BarLabelGap(height) + (int)Math.Ceiling(widest);
+    }
 
     /// <summary>
     /// One bar of the bar-style readout: its usage, window-elapsed fraction (drives the tick),
@@ -447,9 +490,15 @@ public static class IconRenderer
     /// vertically-centred block (session over weekly). No background is filled — the host
     /// window supplies transparency.
     /// </summary>
+    /// <param name="labelColor">
+    /// When non-null, each bar gets its percentage drawn as a small number to its right, in the
+    /// colour this returns for the bar's percentage; the track shrinks to make room (the caller
+    /// sized the overlay with <see cref="MeasureTaskbarBarWidth"/>'s matching flag).
+    /// </param>
     internal static void DrawTaskbarBar(
         Graphics graphics, Rectangle bounds, IReadOnlyList<TaskbarBarSpec> bars,
-        UsageColorMode colorMode, bool lightTaskbar = false)
+        UsageColorMode colorMode, bool lightTaskbar = false,
+        Func<double, Color>? labelColor = null, bool percentSign = false)
     {
         if (bars.Count == 0)
             return;
@@ -457,8 +506,9 @@ public static class IconRenderer
         // Rounded fill/track corners and a crisp tick need anti-aliasing.
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
 
+        var labelColumn = labelColor is null ? 0 : BarLabelColumnWidth(bounds.Height, percentSign);
         var inset = TaskbarWidthPadding / 2;
-        var trackWidth = Math.Max(1, bounds.Width - TaskbarWidthPadding);
+        var trackWidth = Math.Max(1, bounds.Width - TaskbarWidthPadding - labelColumn);
         var x = bounds.X + inset;
 
         if (bars.Count == 1)
@@ -467,6 +517,7 @@ public static class IconRenderer
             var y = bounds.Y + (bounds.Height - barHeight) / 2;
             DrawSingleBar(graphics, x, y, trackWidth, barHeight,
                 bars[0].Pct, bars[0].Fraction, bars[0].Segments, colorMode, lightTaskbar);
+            DrawBarLabel(graphics, bounds.Height, x + trackWidth, y, barHeight, bars[0].Pct, labelColor, percentSign);
             return;
         }
 
@@ -478,9 +529,28 @@ public static class IconRenderer
 
         for (var i = 0; i < bars.Count; i++)
         {
-            DrawSingleBar(graphics, x, top + i * (thinHeight + gap), trackWidth, thinHeight,
+            var y = top + i * (thinHeight + gap);
+            DrawSingleBar(graphics, x, y, trackWidth, thinHeight,
                 bars[i].Pct, bars[i].Fraction, bars[i].Segments, colorMode, lightTaskbar);
+            DrawBarLabel(graphics, bounds.Height, x + trackWidth, y, thinHeight, bars[i].Pct, labelColor, percentSign);
         }
+    }
+
+    // The small percentage to the right of one bar, vertically centred on it. No-op without a colour.
+    private static void DrawBarLabel(
+        Graphics graphics, int height, int barRight, int barY, int barHeight,
+        double pct, Func<double, Color>? labelColor, bool percentSign)
+    {
+        if (labelColor is null)
+            return;
+
+        graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+        using var font = new Font(NumberFontFamily, BarLabelFontSize(height), FontStyle.Bold, GraphicsUnit.Point);
+        using var brush = new SolidBrush(labelColor(pct));
+        var text = percentSign ? FormatPct(pct) + "%" : FormatPct(pct);
+        var size = graphics.MeasureString(text, font, PointF.Empty, StringFormat.GenericTypographic);
+        var textY = barY + (barHeight - size.Height) / 2f;
+        graphics.DrawString(text, font, brush, barRight + BarLabelGap(height), textY, StringFormat.GenericTypographic);
     }
 
     private static void DrawSingleBar(

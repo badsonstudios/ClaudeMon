@@ -8,7 +8,8 @@ public class TaskbarMetricCycleTests
 {
     [Theory]
     [InlineData(TaskbarMetric.Session, TaskbarMetric.Weekly)]
-    [InlineData(TaskbarMetric.Weekly, TaskbarMetric.TimeToLimit)]
+    [InlineData(TaskbarMetric.Weekly, TaskbarMetric.ModelWeekly)]
+    [InlineData(TaskbarMetric.ModelWeekly, TaskbarMetric.TimeToLimit)]
     [InlineData(TaskbarMetric.TimeToLimit, TaskbarMetric.TimeToReset)]
     [InlineData(TaskbarMetric.TimeToReset, TaskbarMetric.Session)]  // wraps
     public void NextMetric_Numbers_AdvancesThroughTheRing(TaskbarMetric from, TaskbarMetric expected)
@@ -17,13 +18,13 @@ public class TaskbarMetricCycleTests
     }
 
     [Fact]
-    public void NextMetric_Numbers_FourClicksReturnToTheStart()
+    public void NextMetric_Numbers_FiveClicksReturnToTheStart()
     {
         // The acceptance criterion is "cycles through the metrics and wraps" — walk the whole
         // ring rather than trusting the pairwise steps above to compose.
         var selection = TaskbarMetricSelection.For(TaskbarMetric.Session);
         var seen = new List<TaskbarMetric>();
-        for (var i = 0; i < 4; i++)
+        for (var i = 0; i < 5; i++)
         {
             selection = Cycled(selection, TaskbarStyle.Numbers);
             var single = TaskbarMetricCycle.Current(selection, TaskbarStyle.Numbers);
@@ -34,7 +35,7 @@ public class TaskbarMetricCycleTests
         Assert.Equal(
             new[]
             {
-                TaskbarMetric.Weekly, TaskbarMetric.TimeToLimit,
+                TaskbarMetric.Weekly, TaskbarMetric.ModelWeekly, TaskbarMetric.TimeToLimit,
                 TaskbarMetric.TimeToReset, TaskbarMetric.Session,
             },
             seen);
@@ -176,7 +177,7 @@ public class TaskbarMetricCycleTests
         var labels = new List<string>();
         // Two laps, not one: a ring is only a ring if it keeps going round, and the second lap
         // starts from a restored home rather than the original toggles.
-        for (var i = 0; i < 10; i++)
+        for (var i = 0; i < 12; i++)
         {
             var step = TaskbarMetricCycle.Step(selection, home, TaskbarStyle.Numbers);
             selection = step.Metrics;
@@ -185,7 +186,7 @@ public class TaskbarMetricCycleTests
         }
 
         // The whole ring: focus each metric in turn, then land back on what you had.
-        var lap = new[] { "session", "weekly", "to limit", "resets", "custom" };
+        var lap = new[] { "session", "weekly", "model wk", "to limit", "resets", "custom" };
         Assert.Equal(lap.Concat(lap), labels);
         Assert.Equal(composed, selection);
         Assert.Equal(composed, home);
@@ -193,7 +194,7 @@ public class TaskbarMetricCycleTests
         // One lap with nothing remembered — precisely the ring as it behaved before this fix —
         // leaves you on session alone, which is the loss that was reported.
         var homeless = composed;
-        for (var i = 0; i < 5; i++)
+        for (var i = 0; i < 6; i++)
             homeless = Cycled(homeless, TaskbarStyle.Numbers);
 
         Assert.Equal(TaskbarMetricSelection.For(TaskbarMetric.Session), homeless);
@@ -210,7 +211,7 @@ public class TaskbarMetricCycleTests
         var selection = composed;
         TaskbarMetricSelection? home = null;
         var labels = new List<string>();
-        for (var i = 0; i < 5; i++)
+        for (var i = 0; i < 6; i++)
         {
             var step = TaskbarMetricCycle.Step(selection, home, TaskbarStyle.Numbers);
             selection = step.Metrics;
@@ -218,7 +219,7 @@ public class TaskbarMetricCycleTests
             labels.Add(step.Label);
         }
 
-        Assert.Equal(new[] { "weekly", "to limit", "resets", "session", "custom" }, labels);
+        Assert.Equal(new[] { "weekly", "model wk", "to limit", "resets", "session", "custom" }, labels);
         Assert.Equal(composed, selection);
     }
 
@@ -239,13 +240,13 @@ public class TaskbarMetricCycleTests
     }
 
     [Fact]
-    public void Step_FromASingleMetric_KeepsTheFourStopRingAndRemembersNothing()
+    public void Step_FromASingleMetric_KeepsTheFiveStopRingAndRemembersNothing()
     {
-        // A readout the ring can already reach is not a composition to protect: no fifth stop,
-        // no remembered home, and four clicks still return you to where you started.
+        // A readout the ring can already reach is not a composition to protect: no extra stop,
+        // no remembered home, and five clicks still return you to where you started.
         var selection = TaskbarMetricSelection.SessionOnly;
         TaskbarMetricSelection? home = null;
-        for (var i = 0; i < 4; i++)
+        for (var i = 0; i < 5; i++)
         {
             var step = TaskbarMetricCycle.Step(selection, home, TaskbarStyle.Numbers);
             selection = step.Metrics;
@@ -527,8 +528,18 @@ public class TaskbarMetricCycleTests
         // A whole selection is persisted as TaskbarDisplaySettings.CycleHome (#156), into a file
         // that is camelCase throughout — a hand edit shouldn't meet four PascalCase outliers.
         Assert.Equal(
-            """{"session":true,"weekly":false,"timeToLimit":false,"timeToReset":true}""",
+            """{"session":true,"weekly":false,"timeToLimit":false,"timeToReset":true,"modelWeekly":false}""",
             JsonSerializer.Serialize(new TaskbarMetricSelection(true, false, false, true)));
+    }
+
+    [Fact]
+    public void Selection_HomeSavedBeforeModelWeeklyExisted_LoadsWithItOff()
+    {
+        // cycleHome written by an older version has no "modelWeekly" key.
+        var loaded = JsonSerializer.Deserialize<TaskbarMetricSelection>(
+            """{"session":false,"weekly":true,"timeToLimit":true,"timeToReset":true}""");
+
+        Assert.Equal(new TaskbarMetricSelection(false, true, true, true, ModelWeekly: false), loaded);
     }
 
     [Fact]

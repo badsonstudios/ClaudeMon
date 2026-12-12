@@ -97,6 +97,9 @@ public sealed class TaskbarOverlayWindow : Form
     private double? _sevenDayFraction;
     private DateTimeOffset? _fiveHourResetAt;
     private TimeToLimitEstimate _timeToLimit;
+    private double? _modelWeeklyPercentage;
+    // Which bars the bar-bearing layouts draw (separate from the number row's metrics).
+    private TaskbarBarOptions _bars = new(Session: true, Weekly: false, Percentages: false);
 
     // Which elements the readout shows (session %, weekly %, time-to-limit, reset countdown).
     // All-off is normalized to session-only at composition time so the readout never renders empty.
@@ -135,14 +138,12 @@ public sealed class TaskbarOverlayWindow : Form
     private int _logicalHeight = 40;
 
     // Inputs the cached _width was last measured for, so the 500 ms keep-alive tick
-    // doesn't re-measure (allocating fonts + a bitmap) when nothing changed. The segments key
-    // is the composed number-row texts, which covers the display toggles, the values, AND the
-    // countdown's minute rollovers in one comparison.
-    private string? _widthSegmentsKey;
+    // doesn't re-measure (allocating fonts + a bitmap) when nothing changed. The content key
+    // folds in the layout, bar settings, and the composed number-row texts — which cover the
+    // display toggles, the values, AND the countdown's minute rollovers in one comparison.
+    private string? _widthContentKey;
     private int _widthHeight;
     private TaskbarOverlayMarker _widthMarker;
-    private TaskbarStyle _widthStyle = TaskbarStyle.Numbers;
-    private TaskbarBarWidth _widthBarWidth = TaskbarBarWidth.Standard;
 
     // The segments key last painted, so the keep-alive tick repaints when the countdown text
     // changes (~once a minute) even though the geometry usually doesn't (monospace digits).
@@ -308,6 +309,7 @@ public sealed class TaskbarOverlayWindow : Form
         _sevenDayFraction = reading.SevenDayFraction;
         _fiveHourResetAt = reading.FiveHourResetAt;
         _timeToLimit = reading.TimeToLimit;
+        _modelWeeklyPercentage = reading.ModelWeeklyPct;
         _contentDirty = true;
         if (Visible) Reposition();
     }
@@ -399,10 +401,11 @@ public sealed class TaskbarOverlayWindow : Form
     /// elements; the bar keeps its time tick). Re-measures the overlay width and repaints live
     /// (no restart). All-off falls back to session-only.
     /// </summary>
-    public void SetDisplay(TaskbarMetricSelection metrics, bool percentSign)
+    public void SetDisplay(TaskbarMetricSelection metrics, bool percentSign, TaskbarBarOptions bars)
     {
         _metrics = metrics;
         _showPercentSign = percentSign;
+        _bars = bars;
         _contentDirty = true;
         if (Visible) Reposition();
     }
@@ -436,57 +439,24 @@ public sealed class TaskbarOverlayWindow : Form
         if (Visible) Reposition();
     }
 
-    /// <summary>The weekly value to display, or null when the toggle is off or the API didn't return one.</summary>
-    private double? WeeklyForDisplay => _metrics.Weekly ? _sevenDayPercentage : null;
-
     /// <summary>
-    /// The countdown element's current text: minute-granular time until the 5-hour reset,
-    /// "idle" when the window has expired with no new one started, or the neutral "—" when
-    /// the reset time is unknown.
+    /// The frame to measure and draw for the current state (not the placeholder markers, which
+    /// draw on their own) — composed by <see cref="TaskbarReadout.Compose"/>, the same function
+    /// the Settings preview uses. <paramref name="light"/> is the taskbar theme, read once per
+    /// paint so one frame never mixes themes.
     /// </summary>
-    private string CountdownText() =>
-        IconRenderer.FormatTaskbarCountdown(
-            _fiveHourResetAt is { } resetAt ? resetAt - DateTimeOffset.UtcNow : null);
-
-    /// <summary>
-    /// Composes the readout's text row. A live cycle hint is the whole row on its own, in every
-    /// state — so this also composes for the Bar style and over a placeholder marker while one
-    /// is up. Otherwise it is the Numbers row, from the enabled elements in cycle order: session
-    /// % and weekly % (each coloured for its own usage level under the Auto preset), then the
-    /// time-to-limit projection and the reset countdown in the neutral label colour,
-    /// dot-separated. Falls back to session-only rather than an empty row when nothing is
-    /// enabled (or the only enabled element has no data).
-    /// <paramref name="light"/> is the taskbar theme feeding the MatchTaskbar preset — passed in
-    /// (read once per paint) so one frame never mixes themes across the label and segments.
-    /// </summary>
-    private IconRenderer.TaskbarSegment[] BuildNumberSegments(bool light)
+    private TaskbarReadoutContent BuildContent(bool light)
     {
-        var pct = _percentage ?? 0;
-
-        // Resolved at 0% so the neutral hint isn't usage-coloured under the Auto preset —
-        // the same treatment the placeholder markers get.
-        if (_hintText is { } hint)
-            return new[] { new IconRenderer.TaskbarSegment(hint, IconRenderer.GetTextColor(_labelColor, 0, light)) };
-
-        var elements = new List<IconRenderer.TaskbarSegment>(4);
-
-        if (_metrics.Session)
-            elements.Add(IconRenderer.TaskbarSegment.Percent(pct, IconRenderer.GetTextColor(_numberColor, pct, light), _showPercentSign));
-
-        if (WeeklyForDisplay is { } weekly)
-            elements.Add(IconRenderer.TaskbarSegment.Percent(weekly, IconRenderer.GetTextColor(_numberColor, weekly, light), _showPercentSign));
-
-        if (_metrics.TimeToLimit)
-            elements.Add(new IconRenderer.TaskbarSegment(
-                BurnRate.FormatTimeToLimitCompact(_timeToLimit), IconRenderer.GetTextColor(_labelColor, pct, light)));
-
-        if (_metrics.TimeToReset)
-            elements.Add(new IconRenderer.TaskbarSegment(CountdownText(), IconRenderer.GetTextColor(_labelColor, pct, light)));
-
-        if (elements.Count == 0)
-            elements.Add(IconRenderer.TaskbarSegment.Percent(pct, IconRenderer.GetTextColor(_numberColor, pct, light), _showPercentSign));
-
-        return IconRenderer.JoinSegments(elements);
+        var values = new TaskbarReadoutValues(
+            _percentage, _fiveHourFraction, _sevenDayPercentage, _sevenDayFraction, _modelWeeklyPercentage,
+            BurnRate.FormatTimeToLimitCompact(_timeToLimit),
+            // Minute-granular time until the reset (the 5-hour one, or the weekly one on plans with
+            // no 5-hour limit), "idle" once it's past, or the neutral "—" when unknown.
+            IconRenderer.FormatTaskbarCountdown(
+                _fiveHourResetAt is { } resetAt ? resetAt - DateTimeOffset.UtcNow : null));
+        var look = new TaskbarReadoutLook(
+            _style, _metrics, _bars, _showPercentSign, _labelColor, _numberColor, _barWidth, _colorMode);
+        return TaskbarReadout.Compose(values, look, light, _hintText);
     }
 
     /// <summary>The measure/repaint cache key for a composed number row — its texts only.</summary>
@@ -500,7 +470,7 @@ public sealed class TaskbarOverlayWindow : Form
     /// row is being rendered (bar style with no cycle hint up, or a placeholder marker), which
     /// is also what selects the bar's fixed width below.
     /// </summary>
-    private void UpdateMeasuredWidth(IconRenderer.TaskbarSegment[]? segments, string? segmentsKey)
+    private void UpdateMeasuredWidth(TaskbarReadoutContent? content, string? contentKey)
     {
         // Measure in logical units (IconRenderer works at 96 DPI), cache on the logical height, and
         // derive the physical window width from the current DPI scale. _width is always refreshed
@@ -522,20 +492,16 @@ public sealed class TaskbarOverlayWindow : Form
             return;
         }
 
-        if (_widthMarker != TaskbarOverlayMarker.None
-            || _widthStyle != _style || _widthBarWidth != _barWidth
-            || _widthSegmentsKey != segmentsKey || _widthHeight != _logicalHeight)
+        if (content is { } c
+            && (_widthMarker != TaskbarOverlayMarker.None
+                || _widthContentKey != contentKey || _widthHeight != _logicalHeight))
         {
             // The bar's width is fixed by the height + width setting (the value doesn't widen it);
-            // a text row's width grows with the segments shown. Keyed off the segments rather
-            // than the style so a cycle hint over the bar style is sized to its text.
-            _logicalWidth = segments is null
-                ? IconRenderer.MeasureTaskbarBarWidth(_logicalHeight, _barWidth)
-                : IconRenderer.MeasureTaskbarSegmentsWidth(segments, _logicalHeight);
-            _widthSegmentsKey = segmentsKey;
+            // a text row's width grows with the segments shown. A cycle hint arrives here as a
+            // Numbers-layout content, so it is sized to its text in every layout.
+            _logicalWidth = TaskbarReadout.Measure(c, _logicalHeight);
+            _widthContentKey = contentKey;
             _widthHeight = _logicalHeight;
-            _widthStyle = _style;
-            _widthBarWidth = _barWidth;
             _widthMarker = TaskbarOverlayMarker.None;
         }
 
@@ -653,14 +619,16 @@ public sealed class TaskbarOverlayWindow : Form
         // the painted one, marking the content dirty even though the geometry usually doesn't.
         // Only a text row needs it — the Numbers style, or any state while a cycle hint is up —
         // so the bar/marker paths skip composing it on every 500 ms tick.
-        var segments = _hintText is not null
-                       || (_marker == TaskbarOverlayMarker.None && _style == TaskbarStyle.Numbers)
-            ? BuildNumberSegments(SystemTheme.IsLightWindowsMode())
+        TaskbarReadoutContent? content = _hintText is not null || _marker == TaskbarOverlayMarker.None
+            ? BuildContent(SystemTheme.IsLightWindowsMode())
             : null;
-        var segmentsKey = segments is null ? null : SegmentsKey(segments);
-        if (segments is not null && segmentsKey != _paintedSegmentsKey)
+        var segmentsKey = content is { } built && built.Style.HasNumbers() ? SegmentsKey(built.Segments) : null;
+        if (segmentsKey is not null && segmentsKey != _paintedSegmentsKey)
             _contentDirty = true;
-        UpdateMeasuredWidth(segments, segmentsKey);
+        var contentKey = content is { } k
+            ? $"{k.Style}|{_barWidth}|{k.BarLabelColor is not null}|{_showPercentSign}|{segmentsKey}"
+            : null;
+        UpdateMeasuredWidth(content, contentKey);
         (_x, _y) = TaskbarOverlayLayout.Compute(
             new TaskbarRect(rect.Left, rect.Top, rect.Right), notifyLeft, _width, rightReserve, offset);
 
@@ -720,9 +688,11 @@ public sealed class TaskbarOverlayWindow : Form
     private void Redraw()
     {
         // The placeholder markers and a cycle hint draw without a percentage; otherwise there's
-        // nothing to paint yet. This guard is what makes the bar branch's `_percentage!` safe.
+        // nothing to paint yet. This guard is what makes the bar branch's fallback `!` safe:
+        // past it, at least one of the 5-hour / weekly figures exists.
         if (!IsHandleCreated
-            || (_marker == TaskbarOverlayMarker.None && _hintText is null && _percentage is null))
+            || (_marker == TaskbarOverlayMarker.None && _hintText is null
+                && _percentage is null && _sevenDayPercentage is null))
             return;
 
         // Read the taskbar theme once (cached in SystemTheme): it feeds the bar tick contrast and
@@ -758,32 +728,14 @@ public sealed class TaskbarOverlayWindow : Form
                 else
                     IconRenderer.DrawTaskbarWaiting(graphics, bounds, labelColor);
             }
-            else if (_hintText is null && _style == TaskbarStyle.Bar)
-            {
-                // The session/weekly toggles pick the bars; the time elements don't apply (the
-                // bar has its own time tick). Nothing enabled (or weekly-only with no weekly
-                // data) falls back to the session bar rather than an empty readout.
-                var pct = _percentage!.Value;
-                var bars = new List<IconRenderer.TaskbarBarSpec>(2);
-                if (_metrics.Session)
-                    bars.Add(IconRenderer.TaskbarBarSpec.FiveHour(pct, _fiveHourFraction));
-                if (WeeklyForDisplay is { } weekly)
-                    bars.Add(IconRenderer.TaskbarBarSpec.SevenDay(weekly, _sevenDayFraction));
-                if (bars.Count == 0)
-                    bars.Add(IconRenderer.TaskbarBarSpec.FiveHour(pct, _fiveHourFraction));
-
-                IconRenderer.DrawTaskbarBar(graphics, bounds, bars, _colorMode, light);
-            }
             else
             {
                 // Rebuilt (not reused from Reposition) so colour-preset changes that repaint
                 // without repositioning (SetColors/SetColorMode) resolve fresh colours.
-                var segments = BuildNumberSegments(light);
-                // 0 when a hint is up before the first reading landed — the "Claude" label is
-                // neutral there, exactly as it is for the placeholder markers.
-                var labelColor = IconRenderer.GetTextColor(_labelColor, _percentage ?? 0, light);
-                IconRenderer.DrawTaskbarSegments(graphics, bounds, labelColor, segments);
-                _paintedSegmentsKey = SegmentsKey(segments);
+                var content = BuildContent(light);
+                TaskbarReadout.Draw(graphics, bounds, content);
+                if (content.Style.HasNumbers())
+                    _paintedSegmentsKey = SegmentsKey(content.Segments);
             }
         }
 

@@ -13,11 +13,17 @@ using ClaudeMon.Monitoring;
 /// <c>default</c> is honestly "no estimate"), a remaining span rather than a timestamp because
 /// it is an estimate that is only re-derived when new samples arrive, not a clock the overlay
 /// can run down on its own.
+/// <paramref name="FiveHourPct"/> is null on plans with no 5-hour limit (e.g. Ultra, which only
+/// tracks weekly usage); the overlay then shows the weekly figure on its own, and
+/// <paramref name="FiveHourResetAt"/> carries the weekly reset instead so the countdown still
+/// has something real to count to. <paramref name="ModelWeeklyPct"/> is the tightest per-model
+/// weekly cap (e.g. Fable), null when the plan has none.
 /// </summary>
 public readonly record struct TaskbarReading(
-    double FiveHourPct,
+    double? FiveHourPct,
     double? FiveHourFraction,
     double? SevenDayPct,
     double? SevenDayFraction,
     DateTimeOffset? FiveHourResetAt = null,
-    TimeToLimitEstimate TimeToLimit = default);
+    TimeToLimitEstimate TimeToLimit = default,
+    double? ModelWeeklyPct = null);

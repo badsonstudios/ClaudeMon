@@ -51,6 +51,7 @@ internal static class TaskbarMetricCycle
     {
         TaskbarMetric.Session,
         TaskbarMetric.Weekly,
+        TaskbarMetric.ModelWeekly,
         TaskbarMetric.TimeToLimit,
         TaskbarMetric.TimeToReset,
     };
@@ -192,6 +193,7 @@ internal static class TaskbarMetricCycle
     {
         TaskbarMetric.Session => "session",
         TaskbarMetric.Weekly => "weekly",
+        TaskbarMetric.ModelWeekly => "model wk",
         TaskbarMetric.TimeToLimit => "to limit",
         TaskbarMetric.TimeToReset => "resets",
         _ => "session",

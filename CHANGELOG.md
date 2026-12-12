@@ -3,6 +3,34 @@
 All notable changes to ClaudeMon are documented here. Each version below maps to a
 GitHub release; the release notes are taken from these entries.
 
+## [0.30.0] - 2026-12-12
+
+### Added
+- **Two new taskbar layouts, and a reorganised Taskbar settings tab.** The old "Style" is now
+  **Layout**, with four choices: Numbers, Bars, **Bars + numbers** (bars to the left of the full
+  numbers readout) and **Bar over numbers** (bars where the "Claude" label would be). The bars
+  now have their own session/weekly switches, separate from the numbers, so you can show e.g. a
+  weekly bar beside "65% · 3d 3h". Settings are grouped into Bars / Numbers / Everywhere
+  sections that only appear when the layout uses them, and a **Preview** at the bottom draws the
+  readout with your current usage as you change things. Existing bar readouts keep their bars.
+- **Model weekly usage on the taskbar.** A new "Show model weekly usage (e.g. Fable)" toggle adds
+  the tightest per-model weekly cap to the Numbers readout, after the weekly figure. It's also a
+  stop in the middle-click cycle.
+- **Percentages next to the bars.** A new Bar-style toggle labels each bar with its percentage as
+  a small number to its right — handy with the session and weekly bars stacked.
+
+### Fixed
+- **Taskbar readout stuck on "…" on the Ultra plan.** Ultra has no 5-hour limit — only weekly —
+  and the tray icon and taskbar readout only updated when a 5-hour figure arrived, so they sat on
+  the waiting marker forever. They now fall back to the weekly figure when there's no 5-hour one.
+- **Empty "—" elements on the Ultra plan.** The reset countdown now counts down to the weekly
+  reset (e.g. `2d 3h`) when there's no 5-hour window, and "time to limit" — a 5-hour projection —
+  is left out instead of showing a bare dash.
+
+### Changed
+- **"Max 20x" is now "Ultra"** in the Claude plan setting, the limit history, and the usage
+  breakdown, matching Anthropic's new plan name. Existing settings carry over unchanged.
+
 ## [0.29.3] - 2026-11-13
 
 ### Fixed

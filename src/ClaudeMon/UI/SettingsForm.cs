@@ -54,6 +54,11 @@ public sealed class SettingsForm : Form
     private readonly NumericUpDown _sizeNumeric;
     private readonly ToggleSwitch _showSessionToggle;
     private readonly ToggleSwitch _showWeeklyToggle;
+    private readonly ToggleSwitch _showModelWeeklyToggle;
+    private readonly ToggleSwitch _barPercentagesToggle;
+    private readonly ToggleSwitch _sessionBarToggle;
+    private readonly ToggleSwitch _weeklyBarToggle;
+    private readonly TaskbarReadoutPreview _readoutPreview;
     private readonly ToggleSwitch _showTimeToLimitToggle;
     private readonly ToggleSwitch _showTimeToResetToggle;
     private readonly ToggleSwitch _percentSignToggle;
@@ -89,6 +94,9 @@ public sealed class SettingsForm : Form
     // The font this form owns. WinForms does NOT dispose a Font you assign to a control, so
     // without this it'd leak a handle per dialog open; disposed in Dispose.
     private readonly Font _baseFont = new("Segoe UI", 9.75f);
+
+    // Fonts made for individual labels (section headings), disposed with the form for the same reason.
+    private readonly List<Font> _ownedFonts = [];
 
     // An ordered layout row: its controls (each with a vertical offset within the row), the row
     // height, the tab it lives on, and an optional visibility predicate (null = always shown
@@ -128,7 +136,7 @@ public sealed class SettingsForm : Form
         ("Not set", null),
         ("Pro", ClaudePlan.Pro),
         ("Max 5x", ClaudePlan.Max5x),
-        ("Max 20x", ClaudePlan.Max20x),
+        ("Ultra", ClaudePlan.Max20x),
     ];
 
     // How the flyout's local-usage line is framed (issue #202). Auto follows the plan
@@ -142,9 +150,11 @@ public sealed class SettingsForm : Form
 
     private static readonly (string Text, TaskbarStyle Value)[] StyleOptions =
     [
-        // The composition (session/weekly/countdown) is described by the display toggles below.
+        // What each layout draws is picked by the Bars and Numbers sections below.
         ("Numbers", TaskbarStyle.Numbers),
-        ("Bar + time tick", TaskbarStyle.Bar),
+        ("Bars", TaskbarStyle.Bar),
+        ("Bars + numbers", TaskbarStyle.BarsAndNumbers),
+        ("Bar over numbers", TaskbarStyle.BarOverNumbers),
     ];
 
     private static readonly (string Text, TaskbarBarWidth Value)[] BarWidthOptions =
@@ -174,7 +184,11 @@ public sealed class SettingsForm : Form
         ("Dark gray", TaskbarTextColor.DarkGray),
     ];
 
-    public SettingsForm(ConfigManager configManager, TaskbarOverlayManager? overlayPreview = null)
+    /// <param name="usage">
+    /// The latest usage reading, for the Taskbar tab's preview; null previews sample values.
+    /// </param>
+    public SettingsForm(
+        ConfigManager configManager, TaskbarOverlayManager? overlayPreview = null, UsageResponse? usage = null)
     {
         _configManager = configManager;
         _overlayPreview = overlayPreview;
@@ -259,34 +273,49 @@ public sealed class SettingsForm : Form
         _weeklyCapNumeric.DecimalPlaces = 2;
 
         // --- Taskbar tab ---
+        // The Layout picks what kinds of thing the readout draws; the Bars and Numbers sections
+        // pick which ones, and each section only shows while the layout uses it.
         _currentTab = 2;
         _taskbarToggle = AddToggleRow("Show usage on the Windows taskbar");
         bool TaskbarOn() => _taskbarToggle.Checked;
-        bool IsBar() => SelectedOption(_styleCombo, StyleOptions) == TaskbarStyle.Bar;
-        _styleCombo = AddComboRow("Style", StyleOptions.Select(o => o.Text), indent: true, visible: TaskbarOn);
-        _barWidthCombo = AddComboRow("Bar width", BarWidthOptions.Select(o => o.Text),
-            indent: true, visible: () => TaskbarOn() && IsBar());
+        TaskbarStyle Layout() => SelectedOption(_styleCombo, StyleOptions);
+        bool BarsShown() => TaskbarOn() && Layout().HasBars();
+        bool NumbersShown() => TaskbarOn() && Layout().HasNumbers();
+        // The plain Bars layout can label its bars with their percentages, which honour the %
+        // sign and percentage colour rows too.
+        bool BarNumbers() => TaskbarOn() && Layout() == TaskbarStyle.Bar && _barPercentagesToggle.Checked;
+        _styleCombo = AddComboRow("Layout", StyleOptions.Select(o => o.Text), indent: true, visible: TaskbarOn);
         _sizeNumeric = AddNumericRow("Size", 25, 150, indent: true, visible: TaskbarOn);
         _sizeNumeric.Increment = 5;
         _primaryOffsetNumeric = AddNumericRow("Position (− left / + right)", -300, 300,
             indent: true, visible: TaskbarOn, suffix: null);
         _primaryOffsetNumeric.Increment = 2;
-        _showSessionToggle = AddToggleRow("Show session (5-hour) usage", indent: true, visible: TaskbarOn);
-        _showWeeklyToggle = AddToggleRow("Show weekly (7-day) usage", indent: true, visible: TaskbarOn);
-        // The two time elements are Numbers-style; the bar draws no text (and has its own time
-        // tick), so these rows hide in Bar mode rather than offering toggles that do nothing there.
-        _showTimeToLimitToggle = AddToggleRow("Show time to limit (estimated)", indent: true,
-            visible: () => TaskbarOn() && !IsBar());
-        _showTimeToResetToggle = AddToggleRow("Show time left to reset", indent: true,
-            visible: () => TaskbarOn() && !IsBar());
-        // Percentages are a Numbers-style element (the bar draws no numbers), so the row
-        // hides in Bar mode like the countdown toggle above.
-        _percentSignToggle = AddToggleRow("Show % sign after percentages", indent: true,
-            visible: () => TaskbarOn() && !IsBar());
+
+        AddSectionRow("Bars", "Which usage bars to draw; the tick marks how far through the window you are",
+            visible: BarsShown);
+        _sessionBarToggle = AddToggleRow("Session (5-hour) bar", indent: true, visible: BarsShown);
+        _weeklyBarToggle = AddToggleRow("Weekly (7-day) bar", indent: true, visible: BarsShown);
+        _barWidthCombo = AddComboRow("Bar width", BarWidthOptions.Select(o => o.Text),
+            indent: true, visible: BarsShown);
+        _barPercentagesToggle = AddToggleRow("Percentages next to bars", indent: true,
+            visible: () => TaskbarOn() && Layout() == TaskbarStyle.Bar);
+
+        AddSectionRow("Numbers", "Shown left to right, separated by dots", visible: NumbersShown);
+        _showSessionToggle = AddToggleRow("Session (5-hour) %", indent: true, visible: NumbersShown);
+        _showWeeklyToggle = AddToggleRow("Weekly (7-day) %", indent: true, visible: NumbersShown);
+        // The tightest per-model weekly cap (e.g. Fable); draws nothing on plans without one.
+        _showModelWeeklyToggle = AddToggleRow("Model weekly % (e.g. Fable)", indent: true, visible: NumbersShown);
+        _showTimeToLimitToggle = AddToggleRow("Time to limit (estimated)", indent: true, visible: NumbersShown);
+        _showTimeToResetToggle = AddToggleRow("Time left to reset", indent: true, visible: NumbersShown);
+        _percentSignToggle = AddToggleRow("% sign after percentages", indent: true,
+            visible: () => NumbersShown() || BarNumbers());
+        // "Bar over numbers" draws its bar where the label would be, so there's no label to colour.
         _labelColorCombo = AddComboRow("\"Claude\" label color", LabelColorOptions.Select(o => o.Text),
-            indent: true, visible: () => TaskbarOn() && !IsBar());
+            indent: true, visible: () => NumbersShown() && Layout() != TaskbarStyle.BarOverNumbers);
         _numberColorCombo = AddComboRow("Percentage color", NumberColorOptions.Select(o => o.Text),
-            indent: true, visible: () => TaskbarOn() && !IsBar());
+            indent: true, visible: () => NumbersShown() || BarNumbers());
+
+        AddSectionRow("Everywhere", subtitle: null, visible: TaskbarOn);
         _allMonitorsToggle = AddToggleRow("Show on secondary monitors", indent: true, visible: TaskbarOn);
         // Named like the primary row — this one only shows indented under "Show on secondary
         // monitors", so that context carries the "secondary" meaning (#105).
@@ -298,6 +327,13 @@ public sealed class SettingsForm : Form
         _escalationEffectsToggle = AddToggleRow("Effect animations (smoke, fire, nuke)", indent: true, visible: TaskbarOn);
         _effectSoundsToggle = AddToggleRow("Effect sounds (fire crackle, explosion)", indent: true,
             visible: () => TaskbarOn() && _escalationEffectsToggle.Checked);
+
+        AddSectionRow("Preview", subtitle: null, visible: TaskbarOn);
+        _readoutPreview = new TaskbarReadoutPreview(_theme.Divider);
+        _readoutPreview.SetValues(TaskbarReadoutPreview.ValuesFor(usage, DateTimeOffset.UtcNow));
+        Controls.Add(_readoutPreview);
+        _hspec.Add((_readoutPreview, Pad, ContentRight - Pad, 60));
+        _rows.Add(new RowDef { Items = [(_readoutPreview, 2)], Height = 68, Tab = _currentTab, Visible = TaskbarOn });
 
         // --- Updates tab ---
         _currentTab = 3;
@@ -345,6 +381,53 @@ public sealed class SettingsForm : Form
         _hspec.Add((label, indent ? Pad + 16 : Pad, 0, 0));
         _hspec.Add((toggle, ContentRight - ToggleWidth, ToggleWidth, 20)); // ToggleSwitch is 40x20 logical
         return toggle;
+    }
+
+    private Font OwnedFont(float size, FontStyle style)
+    {
+        var font = new Font(_baseFont.FontFamily, size, style);
+        _ownedFonts.Add(font);
+        return font;
+    }
+
+    /// <summary>
+    /// A section heading: an accent-coloured caps title with a divider running to the right edge,
+    /// and an optional one-line hint underneath.
+    /// </summary>
+    private void AddSectionRow(string title, string? subtitle, Func<bool>? visible = null)
+    {
+        var heading = new Label
+        {
+            Text = title.ToUpperInvariant(),
+            AutoSize = true,
+            ForeColor = _theme.HeaderAccent,
+            Font = OwnedFont(8.25f, FontStyle.Bold),
+        };
+        var rule = new Label { AutoSize = false, BackColor = _theme.Divider };
+        Controls.Add(heading);
+        Controls.Add(rule);
+        var items = new List<(Control, int)> { (heading, 12), (rule, 20) };
+        // The rule starts past the widest title ("EVERYWHERE") so every section lines up.
+        _hspec.Add((heading, Pad, 0, 0));
+        _hspec.Add((rule, Pad + 92, ContentRight - Pad - 92, 1));
+
+        var height = 32;
+        if (subtitle is not null)
+        {
+            var hint = new Label
+            {
+                Text = subtitle,
+                AutoEllipsis = true,
+                ForeColor = _theme.HintText,
+                Font = OwnedFont(8.25f, FontStyle.Italic),
+            };
+            Controls.Add(hint);
+            items.Add((hint, 30));
+            _hspec.Add((hint, Pad, ContentRight - Pad, 18));
+            height = 50;
+        }
+
+        _rows.Add(new RowDef { Items = items.ToArray(), Height = height, Tab = _currentTab, Visible = visible });
     }
 
     private ComboBox AddComboRow(string label, IEnumerable<string> items, bool indent = false, Func<bool>? visible = null)
@@ -541,7 +624,11 @@ public sealed class SettingsForm : Form
         // assigned Font itself).
         base.Dispose(disposing);
         if (disposing)
+        {
             _baseFont.Dispose();
+            foreach (var font in _ownedFonts)
+                font.Dispose();
+        }
     }
 
     // --- Events ---
@@ -573,6 +660,7 @@ public sealed class SettingsForm : Form
         {
             RelayoutLive();
             Preview(() => _overlayPreview!.SetStyle(SelectedOption(_styleCombo, StyleOptions)));
+            RefreshReadoutPreview();
         };
         // The sound row only makes sense while the effects are on.
         _escalationEffectsToggle.CheckedChanged += (_, _) => RelayoutLive();
@@ -584,11 +672,23 @@ public sealed class SettingsForm : Form
 
         // Live-preview only (no layout impact).
         _barWidthCombo.SelectedIndexChanged += (_, _) =>
+        {
             Preview(() => _overlayPreview!.SetBarWidth(SelectedOption(_barWidthCombo, BarWidthOptions)));
+            RefreshReadoutPreview();
+        };
+        _sessionBarToggle.CheckedChanged += (_, _) => PreviewDisplay();
+        _weeklyBarToggle.CheckedChanged += (_, _) => PreviewDisplay();
         _sizeNumeric.ValueChanged += (_, _) =>
             Preview(() => _overlayPreview!.SetSize((int)_sizeNumeric.Value));
         _showSessionToggle.CheckedChanged += (_, _) => PreviewDisplay();
         _showWeeklyToggle.CheckedChanged += (_, _) => PreviewDisplay();
+        _showModelWeeklyToggle.CheckedChanged += (_, _) => PreviewDisplay();
+        _barPercentagesToggle.CheckedChanged += (_, _) =>
+        {
+            // Shows/hides the % sign and colour rows in Bar mode.
+            RelayoutLive();
+            PreviewDisplay();
+        };
         _showTimeToLimitToggle.CheckedChanged += (_, _) => PreviewDisplay();
         _showTimeToResetToggle.CheckedChanged += (_, _) => PreviewDisplay();
         _percentSignToggle.CheckedChanged += (_, _) => PreviewDisplay();
@@ -612,17 +712,46 @@ public sealed class SettingsForm : Form
         apply();
     }
 
-    private void PreviewColors() => Preview(() => _overlayPreview!.SetColors(
-        SelectedOption(_labelColorCombo, LabelColorOptions),
-        SelectedOption(_numberColorCombo, NumberColorOptions)));
+    private void PreviewColors()
+    {
+        Preview(() => _overlayPreview!.SetColors(
+            SelectedOption(_labelColorCombo, LabelColorOptions),
+            SelectedOption(_numberColorCombo, NumberColorOptions)));
+        RefreshReadoutPreview();
+    }
 
-    private void PreviewDisplay() => Preview(() => _overlayPreview!.SetDisplay(
-        SelectedMetrics(), _percentSignToggle.Checked));
+    private void PreviewDisplay()
+    {
+        Preview(() => _overlayPreview!.SetDisplay(SelectedMetrics(), _percentSignToggle.Checked, SelectedBars()));
+        RefreshReadoutPreview();
+    }
+
+    /// <summary>The bar switches as the overlay takes them.</summary>
+    private TaskbarBarOptions SelectedBars() =>
+        new(_sessionBarToggle.Checked, _weeklyBarToggle.Checked, _barPercentagesToggle.Checked);
+
+    /// <summary>Redraws the in-dialog preview from the controls' current values.</summary>
+    private void RefreshReadoutPreview()
+    {
+        if (_loading)
+            return;
+
+        _readoutPreview.SetLook(new TaskbarReadoutLook(
+            SelectedOption(_styleCombo, StyleOptions),
+            SelectedMetrics(),
+            SelectedBars(),
+            _percentSignToggle.Checked,
+            SelectedOption(_labelColorCombo, LabelColorOptions),
+            SelectedOption(_numberColorCombo, NumberColorOptions),
+            SelectedOption(_barWidthCombo, BarWidthOptions),
+            _configManager.Settings.ColorMode));
+    }
 
     /// <summary>The display toggles as the selection the overlay and the cycle logic speak in.</summary>
     private TaskbarMetricSelection SelectedMetrics() => new(
         _showSessionToggle.Checked, _showWeeklyToggle.Checked,
-        _showTimeToLimitToggle.Checked, _showTimeToResetToggle.Checked);
+        _showTimeToLimitToggle.Checked, _showTimeToResetToggle.Checked,
+        _showModelWeeklyToggle.Checked);
 
     private void PreviewOffsets() => Preview(() => _overlayPreview!.SetHorizontalOffsets(
         (int)_primaryOffsetNumeric.Value, (int)_secondaryOffsetNumeric.Value));
@@ -636,7 +765,7 @@ public sealed class SettingsForm : Form
             _overlayPreview.SetStyle(t.Style);
             _overlayPreview.SetBarWidth(t.BarWidth);
             _overlayPreview.SetSize(t.SizePercent);
-            _overlayPreview.SetDisplay(t.Metrics, t.ShowPercentSign);
+            _overlayPreview.SetDisplay(t.Metrics, t.ShowPercentSign, t.Bars);
             _overlayPreview.SetColors(t.LabelColor, t.NumberColor);
             _overlayPreview.SetAllMonitors(t.AllMonitors);
             _overlayPreview.SetHorizontalOffsets(t.PrimaryHorizontalOffset, t.HorizontalOffset);
@@ -714,6 +843,10 @@ public sealed class SettingsForm : Form
         _sizeNumeric.Value = ClampToRange(_sizeNumeric, settings.TaskbarDisplay.SizePercent);
         _showSessionToggle.Checked = settings.TaskbarDisplay.ShowSessionUsage;
         _showWeeklyToggle.Checked = settings.TaskbarDisplay.ShowWeeklyUsage;
+        _showModelWeeklyToggle.Checked = settings.TaskbarDisplay.ShowModelWeeklyUsage;
+        _barPercentagesToggle.Checked = settings.TaskbarDisplay.ShowBarPercentages;
+        _sessionBarToggle.Checked = settings.TaskbarDisplay.SessionBar;
+        _weeklyBarToggle.Checked = settings.TaskbarDisplay.WeeklyBar;
         _showTimeToLimitToggle.Checked = settings.TaskbarDisplay.ShowTimeToLimit;
         _showTimeToResetToggle.Checked = settings.TaskbarDisplay.ShowTimeToReset;
         _percentSignToggle.Checked = settings.TaskbarDisplay.ShowPercentSign;
@@ -733,6 +866,7 @@ public sealed class SettingsForm : Form
         // the initial layout pass.
         _loading = false;
         Relayout();
+        RefreshReadoutPreview();
     }
 
     private void OnOkClicked(object? sender, EventArgs e)
@@ -766,7 +900,15 @@ public sealed class SettingsForm : Form
             Session: _showSessionToggle.Checked,
             Weekly: _showWeeklyToggle.Checked,
             TimeToLimit: _showTimeToLimitToggle.Checked,
-            TimeToReset: _showTimeToResetToggle.Checked);
+            TimeToReset: _showTimeToResetToggle.Checked,
+            ModelWeekly: _showModelWeeklyToggle.Checked);
+
+        // What click-to-cycle steps through: the bar switches in the plain Bars layout (it has no
+        // number row), the number toggles everywhere else — matching TrayApplication's gesture.
+        static TaskbarMetricSelection CycledSelection(TaskbarStyle style, TaskbarMetricSelection metrics, bool sessionBar, bool weeklyBar) =>
+            style == TaskbarStyle.Bar ? new(sessionBar, weeklyBar, false, false) : metrics;
+        var cycled = CycledSelection(taskbarStyle, taskbarMetrics, _sessionBarToggle.Checked, _weeklyBarToggle.Checked);
+        var savedCycled = CycledSelection(savedTaskbar.Style, savedTaskbar.Metrics, savedTaskbar.SessionBar, savedTaskbar.WeeklyBar);
 
         return _configManager.Settings with
         {
@@ -817,6 +959,10 @@ public sealed class SettingsForm : Form
                 SizePercent = (int)_sizeNumeric.Value,
                 ShowSessionUsage = taskbarMetrics.Session,
                 ShowWeeklyUsage = taskbarMetrics.Weekly,
+                ShowModelWeeklyUsage = taskbarMetrics.ModelWeekly,
+                ShowBarPercentages = _barPercentagesToggle.Checked,
+                ShowSessionBar = _sessionBarToggle.Checked,
+                ShowWeeklyBar = _weeklyBarToggle.Checked,
                 ShowTimeToLimit = taskbarMetrics.TimeToLimit,
                 ShowTimeToReset = taskbarMetrics.TimeToReset,
                 ShowPercentSign = _percentSignToggle.Checked,
@@ -829,9 +975,9 @@ public sealed class SettingsForm : Form
                 // this exists to prevent. Compared against the saved toggles rather than the
                 // ones the dialog loaded because the two are the same thing here: the gesture
                 // stands down while Settings is open, so only the user can make them differ.
-                CycleHome = taskbarMetrics == savedTaskbar.Metrics
+                CycleHome = cycled == savedCycled
                     ? savedTaskbar.CycleHome
-                    : TaskbarMetricCycle.HomeFor(taskbarMetrics, taskbarStyle),
+                    : TaskbarMetricCycle.HomeFor(cycled, taskbarStyle),
                 LabelColor = SelectedOption(_labelColorCombo, LabelColorOptions),
                 NumberColor = SelectedOption(_numberColorCombo, NumberColorOptions),
                 AllMonitors = _allMonitorsToggle.Checked,

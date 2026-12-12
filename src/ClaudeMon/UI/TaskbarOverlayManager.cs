@@ -100,6 +100,7 @@ public sealed class TaskbarOverlayManager : IDisposable
     private UsageColorMode _colorMode = UsageColorMode.Pace;
     private TaskbarMetricSelection _metrics = TaskbarMetricSelection.SessionOnly;
     private bool _showPercentSign;
+    private TaskbarBarOptions _bars = new(Session: true, Weekly: false, Percentages: false);
     private bool _allMonitors;
     private int _primaryHorizontalOffset;
     private int _secondaryHorizontalOffset;
@@ -187,14 +188,16 @@ public sealed class TaskbarOverlayManager : IDisposable
 
     /// <summary>
     /// Choose the readout elements (session/weekly/time-to-limit/countdown) and whether
-    /// percentages carry a trailing % sign, on every overlay.
+    /// percentages carry a trailing % sign, and which bars the bar layouts draw (and whether the
+    /// Bar layout labels them), on every overlay.
     /// </summary>
-    public void SetDisplay(TaskbarMetricSelection metrics, bool percentSign)
+    public void SetDisplay(TaskbarMetricSelection metrics, bool percentSign, TaskbarBarOptions bars)
     {
         _metrics = metrics;
         _showPercentSign = percentSign;
+        _bars = bars;
         foreach (var overlay in _overlays.Values.ToList())
-            overlay.SetDisplay(metrics, percentSign);
+            overlay.SetDisplay(metrics, percentSign, bars);
     }
 
     /// <summary>
@@ -707,7 +710,7 @@ public sealed class TaskbarOverlayManager : IDisposable
         overlay.SetBarWidth(_barWidth);
         overlay.SetSize(_sizePercent);
         overlay.SetColorMode(_colorMode);
-        overlay.SetDisplay(_metrics, _showPercentSign);
+        overlay.SetDisplay(_metrics, _showPercentSign, _bars);
         overlay.SetHorizontalOffsets(_primaryHorizontalOffset, _secondaryHorizontalOffset);
 
         switch (_reading.Marker)
